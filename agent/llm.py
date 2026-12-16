@@ -29,8 +29,15 @@ DEFAULT_MODEL = "claude-haiku-5-5"  # cheapest; use it for all development
 class LLMResponse:
     content: list[dict[str, Any]]
     stop_reason: str  # "end_turn" | "tool_use" | "max_tokens" | ...
-    input_tokens: int = 0
+    input_tokens: int = 0          # NOT cached: only tokens after the last cache breakpoint
     output_tokens: int = 0
+    cache_read_tokens: int = 0     # served from the cache (billed at ~0.1x)
+    cache_write_tokens: int = 0    # written to the cache this call (billed at ~1.25x)
+
+    @property
+    def context_tokens(self) -> int:
+        """Everything the model read this call: the size of its 'notebook'."""
+        return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
 
     def tool_uses(self) -> list[dict[str, Any]]:
         return [b for b in self.content if b["type"] == "tool_use"]
@@ -39,15 +46,48 @@ class LLMResponse:
         return "".join(b["text"] for b in self.content if b["type"] == "text")
 
 
+# --- Week 2, Step 4: prompt caching ----------------------------------------
+
+CACHE = {"type": "ephemeral"}
+
+
+def add_cache_breakpoints(system: str, messages: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Mark two cache breakpoints and return (system_blocks, messages). TODO Step 4.
+
+    Picture it: every call, the model re-reads the whole notebook from page 1.
+    A cache breakpoint is a bookmark that says "everything up to here was the
+    same last time, reuse it". Re-reading cached pages costs ~10% of the price.
+
+    Rules (tests/test_context.py checks every one):
+
+    1. system becomes a list with one text block carrying cache_control:
+           [{"type": "text", "text": system, "cache_control": CACHE}]
+    2. The LAST content block of the LAST message gets "cache_control": CACHE.
+       If that message's content is a plain string, turn it into
+           [{"type": "text", "text": <the string>, "cache_control": CACHE}]
+       Moving this bookmark to the end every call caches the growing chat.
+    3. Never mutate the inputs. The loop keeps `messages` and appends to it;
+       a cache_control left behind on an old block would pile up (the API
+       allows at most 4 breakpoints).
+
+    Note: the API also has automatic caching (one top-level cache_control
+    field). We do it by hand for the same reason we wrote the loop by hand.
+    """
+    raise NotImplementedError("Week 2 Step 4: write add_cache_breakpoints")
+
+
 class AnthropicLLM:
-    def __init__(self, model: str | None = None, max_tokens: int = 1024):
+    def __init__(self, model: str | None = None, max_tokens: int = 1024, cache: bool = False):
         import anthropic  # imported here so tests never need it
 
         self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from env
         self.model = model or os.environ.get("AGENT_MODEL", DEFAULT_MODEL)
         self.max_tokens = max_tokens
+        self.cache = cache
 
     def create(self, *, system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+        if self.cache:
+            system, messages = add_cache_breakpoints(system, messages)
         resp = self.client.messages.create(
             model=self.model,
             max_tokens=self.max_tokens,
@@ -66,6 +106,8 @@ class AnthropicLLM:
             stop_reason=resp.stop_reason,
             input_tokens=resp.usage.input_tokens,
             output_tokens=resp.usage.output_tokens,
+            cache_read_tokens=getattr(resp.usage, "cache_read_input_tokens", 0) or 0,
+            cache_write_tokens=getattr(resp.usage, "cache_creation_input_tokens", 0) or 0,
         )
 
 

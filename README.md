@@ -26,7 +26,8 @@ task ──▶ model ──"call read_file('docs/faq.md')"──▶ run tool
 - `agent/tools.py`: `list_dir`, `read_file`, `fetch_url`, all locked to `workspace/`
 - `agent/llm.py`: the real model, plus a `FakeLLM` so tests cost nothing
 - `agent/log.py`: every step goes to `runs/*.jsonl`
-- `evals/`: 10 tasks with expected answers
+- `agent/context.py`: Week 2, keeps the chat small (trim, summarize)
+- `evals/`: 14 tasks with expected answers (11–14 added in Week 2)
 
 ## Run it
 
@@ -44,6 +45,51 @@ python -m evals.run_evals     # real model, costs a few cents
 | Week | Eval score | Avg steps | Avg tokens/task | Notes |
 |---|---|---|---|---|
 | 1 | 10/10 | 2.4 | 2,263 | claude-haiku-5-5; 17 tool calls, 0 tool errors |
+
+## Week 2: context management (in progress)
+
+**The problem.** The model remembers nothing between calls, so every call re-sends the whole chat. Each file the agent reads stays in the chat and is paid for again on every later call. Cost grows like a triangle:
+
+```
+call 1  [task]                                    small
+call 2  [task][file 1]
+call 3  [task][file 1][file 2]
+...
+call 9  [task][file 1]...[file 8]                 biggest
+```
+
+`workspace/incidents/` has 40 incident reports (~4k chars each, made by `scripts/make_incidents.py`). Each one names a "Follow-up" incident. Eval tasks 11–13 follow an 8-file chain, so the agent has to read one file to learn which to read next. Task 14 starts with a missing file, to check the agent recovers from a tool error.
+
+**Steps** (tests in `tests/test_context.py` are the spec; they start red):
+
+| Step | What | Where | Test filter |
+|---|---|---|---|
+| 1 | Baseline: run the long tasks with no context management and record the numbers | nothing to write | none |
+| 2 | `estimate_tokens` + `trim_old_tool_results`: swap old file contents for a one-line stub | `agent/context.py` | `-k "estimate or trim"` |
+| 3 | `summarize_old_turns`: replace old turns with a model-written summary | `agent/context.py` | `-k summar` |
+| 4 | `add_cache_breakpoints`: prompt caching, so unchanged history costs ~10% | `agent/llm.py` | `-k cache` |
+| 5 | Run every mode, fill in the table below, write what you learned | `README.md` | none |
+
+```bash
+python -m evals.run_evals --tag long                          # Step 1 baseline
+python -m evals.run_evals --tag long --context trim           # after Step 2
+python -m evals.run_evals --tag long --context summarize      # after Step 3
+python -m evals.run_evals --tag long --context trim --cache   # after Step 4
+python -m evals.run_evals                                     # all 14: nothing else broke?
+```
+
+**Week 2 results** (long tasks 11–13, averages per task):
+
+| Mode | Score | Steps | Context tokens | Billed tokens | Peak | Notes |
+|---|---|---|---|---|---|---|
+| none (baseline) | | | | | | |
+| trim | | | | | | |
+| summarize | | | | | | includes the summary calls |
+| trim + cache | | | | | | |
+
+*Context* = every input token the model read. *Billed* = the same, priced: cache writes 1.25x, cache reads 0.1x. *Peak* = the biggest single call.
+
+**Questions to answer in "What I learned":** Did any mode lose a fact and fail task 12 (the sum needs all 8 numbers)? Did trimming make the agent re-read files? Why does trimming break the cache, and how does the policy's threshold limit the damage?
 
 ## Sample trace
 

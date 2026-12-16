@@ -8,3 +8,7 @@
 {"id": 8, "task": "What is the latest version listed in the changelog inside docs?", "expected": "1.4.2", "min_tools": 2}
 {"id": 9, "task": "config.json names a readme file. Find it, then count how many files (not folders) are in the same folder as that readme.", "expected": "4", "min_tools": 3}
 {"id": 10, "task": "Fetch https://example.com and tell me the main heading on the page.", "expected": "Example Domain", "min_tools": 1}
+{"id": 11, "task": "Start at incidents/INC-2017.md. Each report has a 'Follow-up' line naming the next incident. Follow the chain until a report says 'Follow-up: none'. Who resolved that last incident?", "expected": "Ingrid Solberg", "min_tools": 8, "tags": ["long"]}
+{"id": 12, "task": "Start at incidents/INC-2017.md and follow the 'Follow-up' chain to the end (the report that says 'Follow-up: none'). Add up the 'Downtime (minutes)' of every incident in the chain, first and last included. Reply with the total.", "expected": "430", "min_tools": 8, "tags": ["long"]}
+{"id": 13, "task": "Follow the 'Follow-up' chain from incidents/INC-2017.md to its end. Which incident in that chain had the longest downtime? Give its ID.", "expected": "INC-2039", "min_tools": 8, "tags": ["long"]}
+{"id": 14, "task": "Read docs/install.md and tell me which Python version is required. If that file does not exist, find the docs file that covers setup and answer from it.", "expected": "3.12", "min_tools": 2, "tags": ["error"]}
