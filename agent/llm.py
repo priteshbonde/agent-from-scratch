@@ -73,7 +73,25 @@ def add_cache_breakpoints(system: str, messages: list[dict]) -> tuple[list[dict]
     Note: the API also has automatic caching (one top-level cache_control
     field). We do it by hand for the same reason we wrote the loop by hand.
     """
-    raise NotImplementedError("Week 2 Step 4: write add_cache_breakpoints")
+    system_blocks = [{"type": "text", "text": system, "cache_control": CACHE}]
+
+    if not messages:
+        return system_blocks, messages
+
+    last = messages[-1]
+    content = last["content"]
+
+    # Job 2: bookmark the last block of the last message
+    if isinstance(content, str):
+        # plain string (e.g. just the task): turn it into one text block that carries the bookmark
+        new_content = [ {"type": "text", "text": content, "cache_control": CACHE} ]                   # YOU
+    else:
+        # a list of blocks: copy all but the last, then a COPY of the last block with cache_control added
+        new_content = content[:-1] + [ {**content[-1], "cache_control": CACHE} ]    # YOU: {**content[-1], "cache_control": CACHE}
+
+    # Job 3: build new outer dicts and a new list; never touch the originals
+    new_last = {**last, "content": new_content}
+    return system_blocks, messages[:-1] + [new_last]
 
 
 class AnthropicLLM:
