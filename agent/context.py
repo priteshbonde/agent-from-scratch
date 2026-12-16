@@ -49,16 +49,31 @@ def estimate_tokens(messages: list[dict[str, Any]]) -> int:
     """Rough token count of a message list: total characters // CHARS_PER_TOKEN. TODO Step 2.
 
     Count the characters of:
-      - a message whose content is a plain string: the string
-      - a "text" block: its "text"
-      - a "tool_use" block: its "name" + json.dumps(its "input")
-      - a "tool_result" block: its "content" (always a string in this project)
+        - a message whose content is a plain string: the string
+        - a "text" block: its "text"
+        - a "tool_use" block: its "name" + json.dumps(its "input")
+        - a "tool_result" block: its "content" (always a string in this project)
 
     Why estimate instead of asking the API? It is free and instant, and we only
     need it to answer "is the notebook getting too fat?". The real numbers come
     back in every response's usage anyway.
     """
-    raise NotImplementedError("Week 2 Step 2: write estimate_tokens")
+    count = 0
+    for m in messages:
+        content = m["content"]
+        if isinstance(content, str):
+            count += len(content)
+            continue
+        for b in content:
+            if b["type"] == "text":
+                count += len(b["text"])
+            elif b["type"] == "tool_use":
+                count += len(b["name"]) + len(json.dumps(b["input"]))
+            elif b["type"] == "tool_result":
+                count += len(b["content"])
+    return count // CHARS_PER_TOKEN
+   
+   
 
 
 def trim_old_tool_results(messages: list[dict[str, Any]], keep_last: int = KEEP_LAST_RESULTS) -> list[dict[str, Any]]:
@@ -83,7 +98,33 @@ def trim_old_tool_results(messages: list[dict[str, Any]], keep_last: int = KEEP_
         without its matching tool_result, so you swap the CONTENT, never drop the block.
       - Never mutate the input list or its dicts. Build new ones where you change something.
     """
-    raise NotImplementedError("Week 2 Step 2: write trim_old_tool_results")
+    calls = {}
+    for m in messages:
+        if m["role"] == "assistant" and isinstance(m["content"], list):
+            for b in m["content"]:
+                if b["type"] == "tool_use":
+                    calls[b["id"]] = (b["name"], b["input"])
+            result_idx = [i for i, m in enumerate(messages)
+            if m["role"] == "user" and isinstance(m["content"], list) and any(b["type"] == "tool_result" for b in m["content"])]
+            old = set(result_idx[:len(result_idx) - keep_last])
+    out = []
+    for i, m in enumerate(messages):
+        if i not in old:
+            out.append(m)              # unchanged: reusing the same dict is fine
+            continue
+        new_blocks = []
+        for b in m["content"]:
+            c = b.get("content", "")
+            if (b["type"] != "tool_result"
+                    or len(c) < MIN_CHARS_TO_CLEAR
+                    or c.startswith("[cleared: ")):
+                new_blocks.append(b)   # too small, or already a stub: leave it
+                continue
+            name, inp = calls.get(b["tool_use_id"], ("tool", {}))
+            stub = f"[cleared: {name}({json.dumps(inp)}) returned {len(c)} chars. Call the tool again if you need it.]"
+            new_blocks.append({**b, "content": stub})
+        out.append({**m, "content": new_blocks})
+    return out
 
 
 # --- Step 3 -------------------------------------------------------------------
@@ -139,7 +180,19 @@ def summarize_old_turns(messages: list[dict[str, Any]], llm, keep_last_turns: in
 
     Never mutate the input.
     """
-    raise NotImplementedError("Week 2 Step 3: write summarize_old_turns")
+    assistant_indices = [i for i, m in enumerate(messages) if m["role"] == "assistant"]
+    if len(assistant_indices) <= keep_last_turns:
+        return messages
+    cut = assistant_indices[-keep_last_turns] if keep_last_turns else len(messages)
+    transcript = render_transcript(messages[:cut])
+    summary = llm.create(
+        system=SUMMARY_PROMPT,
+        messages=[{"role": "user", "content": transcript}],
+        tools=[],
+    ).text()
+    task = messages[0]["content"].split(SUMMARY_MARKER)[0]
+    new_first_message = {"role": "user", "content": task + SUMMARY_MARKER + summary}
+    return [new_first_message] + messages[cut:]
 
 
 # --- the policy: plumbing that decides WHEN to use the tools above (given) ------
