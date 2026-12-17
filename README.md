@@ -5,8 +5,8 @@ An AI agent built by hand in plain Python, with no agent framework. It gains one
 | Week | Capability | Status |
 |---|---|---|
 | 1 | Tool execution: an agent loop that calls tools | ✅ done |
-| 2 | Context management: long chats that stay fast | 🚧 in progress |
-| 3 | Memory: remembers across sessions | ⏳ |
+| 2 | Context management: long chats that stay fast | ✅ done |
+| 3 | Memory: remembers across sessions | 🚧 in progress |
 | 4 | Multi-agent: orchestrator + workers, benchmarked against a single agent | ⏳ |
 | 5 | Evals: a hand-labelled benchmark with graders | ⏳ |
 | 6 | Sandboxed code execution | ⏳ |
@@ -45,8 +45,9 @@ python -m evals.run_evals     # real model, costs a few cents
 | Week | Eval score | Avg steps | Avg tokens/task | Notes |
 |---|---|---|---|---|
 | 1 | 10/10 | 2.4 | 2,263 | claude-haiku-5-5; 17 tool calls, 0 tool errors |
+| 2 | 14/14 | 3.9 | 18,433 | claude-haiku-5-5; caching cut the long tasks' bill 66% (see Week 2) |
 
-## Week 2: context management (in progress)
+## Week 2: context management
 
 **The problem.** The model remembers nothing between calls, so every call re-sends the whole chat. Each file the agent reads stays in the chat and is paid for again on every later call. Cost grows like a triangle:
 
@@ -78,18 +79,31 @@ python -m evals.run_evals --tag long --context trim --cache   # after Step 4
 python -m evals.run_evals                                     # all 14: nothing else broke?
 ```
 
-**Week 2 results** (long tasks 11–13, averages per task):
+**Week 2 results** (claude-haiku-5-5, long tasks 11–13, one run each, averages per task):
 
 | Mode | Score | Steps | Context tokens | Billed tokens | Peak | Notes |
 |---|---|---|---|---|---|---|
-| none (baseline) | | | | | | |
-| trim | | | | | | |
-| summarize | | | | | | includes the summary calls |
-| trim + cache | | | | | | |
+| none (baseline) | 3/3 | 9.0 | 77,293 | 77,293 | 16,267 | |
+| cache | 3/3 | 9.0 | 77,293 | **25,893** | 16,267 | 66% cheaper, nothing forgotten |
+| trim | 1/3 | 11.5 | 75,049 | 75,049 | 10,059 | looped; averages over the 2 tasks that finished |
+| trim + cache | 3/3 | 10.3 | 68,693 | 60,780 | 11,732 | every trim resets the cache |
+| summarize | 3/3 | 9.0 | 58,645 | 58,645 | **7,339** | includes the summary calls |
+
+Same trim on claude-sonnet-5-5: 3/3, 9 steps, 45,131 context, 7,233 peak.
+All 14 tasks with no context management: 14/14.
 
 *Context* = every input token the model read. *Billed* = the same, priced: cache writes 1.25x, cache reads 0.1x. *Peak* = the biggest single call.
 
-**Questions to answer in "What I learned":** Did any mode lose a fact and fail task 12 (the sum needs all 8 numbers)? Did trimming make the agent re-read files? Why does trimming break the cache, and how does the policy's threshold limit the damage?
+### What I learned (Week 2)
+
+- **Caching is the cheapest win when the chat only grows.** The bill dropped 66% with identical answers. Nothing earlier changes, so the cache never breaks.
+- **Trimming deletes memory.** My first version scored 0/3. The stub said "call the tool again if you need it", so the agent re-read cleared files, those got cleared again, and it looped until the step limit.
+- **The fix had to be notes.** The system prompt now asks for a one-line note after each tool result, and the stub points to those notes. Sonnet followed it (3/3, 42% less context). Haiku mostly didn't: its first 5 calls wrote 57 output tokens each, so no notes, and it scored 1/3. A fix that depends on the model obeying a prompt isn't reliable. It belongs in code (Week 3: memory).
+- **Agents misreport their own work.** Haiku twice said its re-reads "came back as cleared placeholders". The logs show they returned the full file. Trust the logs, not the agent.
+- **Trimming and caching fight.** Every trim changes old messages, so cache reads fall back to ~800 tokens and everything after gets rewritten at 1.25x.
+- **Summarize was best for a fat notebook.** Peak dropped 55% and context 24%, with every task passing. It pays extra output tokens to write the summaries.
+- **The chars/4 estimate was about 2x too low here.** Hex trace IDs split into many tokens. When it matters, use the API's usage numbers.
+- **3 tasks × 1 run is noisy.** trim + cache scored 3/3 and trim alone 1/3, yet caching never changes what the model sees. The gap is luck. Week 5 needs repeated runs.
 
 ## Sample trace
 
@@ -111,7 +125,7 @@ step 3  answer: "Python 3.12 or newer is in setup.md"
 - Tool errors go back to the model as `is_error` results instead of crashing the loop.
 - The API key lives in `.env`, which is git-ignored.
 
-## What I learned
+## What I learned (Week 1)
 
 - `yield` anywhere turns a function into a generator, so none of its code runs until it's looped over, including the safety checks. A tool must `return` its result.
 - The model never sees the tool's code, only its description. Stating the defaults and the output format changes which tool it picks and how it reads the result.

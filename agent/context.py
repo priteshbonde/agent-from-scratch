@@ -121,7 +121,7 @@ def trim_old_tool_results(messages: list[dict[str, Any]], keep_last: int = KEEP_
                 new_blocks.append(b)   # too small, or already a stub: leave it
                 continue
             name, inp = calls.get(b["tool_use_id"], ("tool", {}))
-            stub = f"[cleared: {name}({json.dumps(inp)}) returned {len(c)} chars. Call the tool again if you need it.]"
+            stub = f"[cleared: {name}({json.dumps(inp)}) returned {len(c)} chars. Use your notes from when you read it.]"
             new_blocks.append({**b, "content": stub})
         out.append({**m, "content": new_blocks})
     return out

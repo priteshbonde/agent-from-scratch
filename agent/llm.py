@@ -84,10 +84,10 @@ def add_cache_breakpoints(system: str, messages: list[dict]) -> tuple[list[dict]
     # Job 2: bookmark the last block of the last message
     if isinstance(content, str):
         # plain string (e.g. just the task): turn it into one text block that carries the bookmark
-        new_content = [ {"type": "text", "text": content, "cache_control": CACHE} ]                   # YOU
+        new_content = [ {"type": "text", "text": content, "cache_control": CACHE} ]                   
     else:
         # a list of blocks: copy all but the last, then a COPY of the last block with cache_control added
-        new_content = content[:-1] + [ {**content[-1], "cache_control": CACHE} ]    # YOU: {**content[-1], "cache_control": CACHE}
+        new_content = content[:-1] + [ {**content[-1], "cache_control": CACHE} ]   
 
     # Job 3: build new outer dicts and a new list; never touch the originals
     new_last = {**last, "content": new_content}
