@@ -47,6 +47,43 @@ class AgentResult:
     peak_context_tokens: int = 0    # biggest single call: the fullest the notebook got
 
 
+# --- Week 4, Step 2: run one turn's tool calls at the same time ----------------
+
+MAX_PARALLEL_TOOLS = 8
+
+
+def run_tool_calls(
+    blocks: list[dict[str, Any]],
+    run_tool: Callable[[str, dict], str],
+    max_workers: int = MAX_PARALLEL_TOOLS,
+) -> list[dict[str, Any]]:
+    """Run every tool_use block from ONE model turn, in parallel. TODO Week 4 Step 2.
+
+    Picture it: the model asks for 4 files in one turn. Today the loop fetches
+    them one after another, like one waiter carrying one plate at a time. With
+    workers that each take a minute, 4 delegations take 4 minutes. In parallel
+    they take 1.
+
+    Return one tool_result dict per block, in the SAME ORDER as `blocks`
+    (whatever order they finish in):
+
+        {"type": "tool_result", "tool_use_id": block["id"], "content": output, "is_error": False}
+
+    A tool that raises becomes is_error=True with content f"{type(e).__name__}: {e}",
+    and must not stop the others.
+
+    Use concurrent.futures.ThreadPoolExecutor(max_workers=max_workers): submit one
+    call per block, then collect the futures IN ORDER with .result(). Threads suit
+    this work: it is mostly waiting on the network, not computing.
+
+    Then wire it in: replace the `for block in response.tool_uses():` loop in
+    run_agent below with one call to run_tool_calls, and keep logging each
+    result (log from this main thread, after the calls finish, never from the
+    worker threads).
+    """
+    raise NotImplementedError("Week 4 Step 2: write run_tool_calls")
+
+
 def run_agent(
     task: str,
     llm,                                            # AnthropicLLM or FakeLLM
@@ -55,6 +92,7 @@ def run_agent(
     logger=None,                                    # agent.log.RunLogger or None
     max_steps: int = MAX_STEPS,
     context=None,                                   # Week 2: agent.context.ContextPolicy or None
+    system: str = SYSTEM_PROMPT,                    # Week 4: orchestrators and workers get their own
 ) -> AgentResult:
     """Run one task to completion."""
 
@@ -70,7 +108,7 @@ def run_agent(
         # not re-made every step.
         if context:
             messages = context(messages)
-        response = llm.create(system=SYSTEM_PROMPT, messages=messages, tools=tools)
+        response = llm.create(system=system, messages=messages, tools=tools)
         input_tokens += response.input_tokens
         output_tokens += response.output_tokens
         cache_read += response.cache_read_tokens

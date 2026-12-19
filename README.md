@@ -7,7 +7,7 @@ An AI agent built by hand in plain Python, with no agent framework. It gains one
 | 1 | Tool execution: an agent loop that calls tools | ✅ done |
 | 2 | Context management: long chats that stay fast | ✅ done |
 | 3 | Memory: remembers across sessions | ✅ done |
-| 4 | Multi-agent: orchestrator + workers, benchmarked against a single agent | ⏳ |
+| 4 | Multi-agent: orchestrator + workers, benchmarked against a single agent | 🚧 in progress |
 | 5 | Evals: a hand-labelled benchmark with graders | ⏳ |
 | 6 | Sandboxed code execution | ⏳ |
 | 7 | Durable execution: survives a crash | ⏳ |
@@ -28,7 +28,8 @@ task ──▶ model ──"call read_file('docs/faq.md')"──▶ run tool
 - `agent/log.py`: every step goes to `runs/*.jsonl`
 - `agent/context.py`: Week 2, keeps the chat small (trim, summarize)
 - `agent/memory.py`: Week 3, a diary that survives between sessions (`memory/memories.jsonl`, git-ignored)
-- `evals/`: 17 tasks with expected answers (11–14 added in Week 2, 15–17 in Week 3)
+- `agent/team.py`: Week 4, an orchestrator that delegates to worker agents
+- `evals/`: 20 tasks with expected answers (11–14 added in Week 2, 15–17 in Week 3, 18–20 in Week 4)
 
 ## Run it
 
@@ -164,6 +165,56 @@ python -m agent --memory "How long was the Big Outage?"  # try it by hand: two s
 - **The file beat a stale memory.** With "the default port is 9090" planted in the diary, Haiku read the FAQ and answered 8080, adding: "An earlier memory note said 9090, but the file says 8080, so the memory note is out of date." The header that labels memories as notes, not instructions, did its job.
 - **Notes cost something when nothing gets trimmed.** With the `note` tool always on, the simple tasks 1–10 took 3 steps instead of 2 and about twice the tokens (~3,300 vs ~1,700), and the long tasks without trimming went from 77,293 to ~82,000 context. Notes only pay off when trimming erases things. Better: offer the tool only when a context policy is on.
 - **The model refused to store a false fact.** Asked to remember "the default port is 9090", Haiku read the FAQ, noted the real value (8080) and declined. Good behaviour, but it meant my first version of task 17 never tested a stale memory. Test the failure you care about by planting it directly.
+
+## Week 4: multi-agent (in progress)
+
+**The question.** Is a team of agents better than one agent? Better how: more accurate, faster, cheaper? Teams are fashionable; this week measures it.
+
+```
+single agent:   reads all 40 incident files into ONE chat ──▶ adds up 40 numbers from a very full desk
+
+team:           orchestrator ──delegate──▶ worker 1 (files 1–10)  ┐
+                             ──delegate──▶ worker 2 (files 11–20) │ at the same time, each with
+                             ──delegate──▶ worker 3 (files 21–30) │ a clean desk, each sending
+                             ──delegate──▶ worker 4 (files 31–40) ┘ back a short sticky note
+                ◀── combines 4 notes ──▶ answer
+```
+
+A worker is `run_agent` again: a fresh chat, the file tools, its own system prompt, and no `delegate` tool (no grandchildren). Its tokens are counted with the orchestrator's, or the team would look cheaper than it is.
+
+Eval tasks 18–20 need all 40 incident reports (about 160k characters):
+
+| Task | Asks | Answer |
+|---|---|---|
+| 18 | which service had the most total downtime, and how much | search-indexer, 632 (auth-service is close: 613) |
+| 19 | how many reports are SEV1 | 18 |
+| 20 | who resolved the most incidents | Lena Vogel (8) |
+
+**Steps** (tests in `tests/test_team.py` are the spec; they start red):
+
+| Step | What | Where | Test filter |
+|---|---|---|---|
+| 1 | `Team.delegate`: run a worker, keep the books on its cost | `agent/team.py` | `-k delegate` |
+| 2 | `run_tool_calls`: run one turn's tool calls at the same time, then wire it into `run_agent` | `agent/loop.py` | `-k parallel` |
+| 3 | `ORCHESTRATOR_PROMPT` and `WORKER_PROMPT` | `agent/team.py` | `-k prompt` |
+| 4 | Run single vs team, fill in the table, write what you learned | `README.md` | none |
+
+```bash
+python -m evals.run_evals --tag team                # single agent
+python -m evals.run_evals --tag team --team         # orchestrator + workers
+python -m evals.run_evals --tag long --team         # a chain: one step depends on the last. Does a team help?
+python -m evals.run_evals                           # all 20: nothing else broke? (Step 2 changes the loop)
+```
+
+**Week 4 results** (claude-haiku-5-5):
+
+| Run | Score | Steps | Context tokens | Time | Workers | Notes |
+|---|---|---|---|---|---|---|
+| team tasks, single agent | | | | | | |
+| team tasks, team | | | | | | workers' tokens included |
+| long tasks (chain), team | | | | | | single-agent baseline: 3/3, 9 steps, ~82k |
+
+**Questions to answer in "What I learned":** Did the team get more right, or just spend more? Where did the time go: was it faster because workers ran at once? How did the orchestrator split the 40 files, and did any worker skip a file or fail? Did the chain tasks get better or worse with a team, and why?
 
 ## Sample trace
 
