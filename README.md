@@ -6,7 +6,7 @@ An AI agent built by hand in plain Python, with no agent framework. It gains one
 |---|---|---|
 | 1 | Tool execution: an agent loop that calls tools | ✅ done |
 | 2 | Context management: long chats that stay fast | ✅ done |
-| 3 | Memory: remembers across sessions | 🚧 in progress |
+| 3 | Memory: remembers across sessions | ✅ done |
 | 4 | Multi-agent: orchestrator + workers, benchmarked against a single agent | ⏳ |
 | 5 | Evals: a hand-labelled benchmark with graders | ⏳ |
 | 6 | Sandboxed code execution | ⏳ |
@@ -27,7 +27,8 @@ task ──▶ model ──"call read_file('docs/faq.md')"──▶ run tool
 - `agent/llm.py`: the real model, plus a `FakeLLM` so tests cost nothing
 - `agent/log.py`: every step goes to `runs/*.jsonl`
 - `agent/context.py`: Week 2, keeps the chat small (trim, summarize)
-- `evals/`: 14 tasks with expected answers (11–14 added in Week 2)
+- `agent/memory.py`: Week 3, a diary that survives between sessions (`memory/memories.jsonl`, git-ignored)
+- `evals/`: 17 tasks with expected answers (11–14 added in Week 2, 15–17 in Week 3)
 
 ## Run it
 
@@ -46,6 +47,7 @@ python -m evals.run_evals     # real model, costs a few cents
 |---|---|---|---|---|
 | 1 | 10/10 | 2.4 | 2,263 | claude-haiku-5-5; 17 tool calls, 0 tool errors |
 | 2 | 14/14 | 3.9 | 18,433 | claude-haiku-5-5; caching cut the long tasks' bill 66% (see Week 2) |
+| 3 | 16/17 | 4.8 | 22,503 | claude-haiku-5-5; no `--memory`, so #16 can't be answered. With memory: 3/3 (see Week 3) |
 
 ## Week 2: context management
 
@@ -104,6 +106,64 @@ All 14 tasks with no context management: 14/14.
 - **Summarize was best for a fat notebook.** Peak dropped 55% and context 24%, with every task passing. It pays extra output tokens to write the summaries.
 - **The chars/4 estimate was about 2x too low here.** Hex trace IDs split into many tokens. When it matters, use the API's usage numbers.
 - **3 tasks × 1 run is noisy.** trim + cache scored 3/3 and trim alone 1/3, yet caching never changes what the model sees. The gap is luck. Week 5 needs repeated runs.
+
+## Week 3: memory
+
+**The problem.** Every session starts with a blank head. Tell the agent "my team calls INC-2039 the Big Outage", close it, start it again, and it has no idea. And Week 2 showed that asking the model to keep notes in its reply only works if it obeys: Haiku mostly didn't.
+
+**Two kinds of memory:**
+
+```
+note(text)        sticky note   this task only    lives in the chat; trimming never erases it
+remember(fact)    diary         every session     memory/memories.jsonl, searched before each new task
+```
+
+Before each session the code searches the diary with the task's own words and writes the best matches under the task, labelled as notes that may be out of date. That is retrieval: score every memory, keep the best few, put them in the prompt. Swap keyword overlap for embedding similarity and it's RAG.
+
+Eval tasks 15–16 have a `setup` (session 1, which fills the diary) and a `task` (session 2, a brand-new agent). Task 17 has `memories` instead, planted straight into the diary:
+
+| Task | Session 1 says | Session 2 asks | What it tests |
+|---|---|---|---|
+| 15 | work out the INC-2017 chain total and remember it | what's the total? | memory saves repeated work (~9 steps down to ~1) |
+| 16 | "my team calls INC-2039 the Big Outage" | how long was the Big Outage? | facts the files don't contain |
+| 17 | nothing: a wrong memory ("the default port is 9090"; the FAQ says 8080) is planted straight into the diary | what's the default port? check the file | a stale memory must not win over the file |
+
+**Steps** (tests in `tests/test_memory.py` are the spec; they start red):
+
+| Step | What | Where | Test filter |
+|---|---|---|---|
+| 1 | `note` tool + its schema; make the system prompt point to it; re-run Week 2's Haiku trim | `agent/tools.py`, `agent/loop.py` | `-k note` |
+| 2 | `MemoryStore.add` + `search`: save facts, find them by keywords | `agent/memory.py` | `-k "add or search"` |
+| 3 | `build_memory_preamble`: relevant memories under the task | `agent/memory.py` | `-k preamble` |
+| 4 | Run with and without memory, fill in the table, write what you learned | `README.md` | none |
+
+```bash
+python -m evals.run_evals --tag long --context trim      # after Step 1: does a note TOOL beat a note PROMPT on Haiku?
+python -m evals.run_evals --tag memory                   # after Step 3: no memory
+python -m evals.run_evals --tag memory --memory          # after Step 3: with memory
+python -m evals.run_evals                                # all 17: nothing else broke?
+python -m agent --memory "Remember: my team calls INC-2039 the Big Outage."
+python -m agent --memory "How long was the Big Outage?"  # try it by hand: two separate runs
+```
+
+**Week 3 results** (claude-haiku-5-5):
+
+| Run | Score | Steps | Context tokens | Notes |
+|---|---|---|---|---|
+| Week 2 trim, note prompt | 1/3 | 11.5 | 75,049 | from Week 2 |
+| trim, note tool | **3/3** | 9.0 | 49,133 | peak 7,945 (no trimming: 77,293 / 16,267) |
+| memory tasks, no memory | 2/3 | 6.3 | 32,059 | #16 can't be answered; #15 redid the whole chain (11 steps, 85,646) |
+| memory tasks, with memory | **3/3** | 3.0 | 10,727 | session 2 only. #15: 4 steps, 22,759 (−73%). #17: file beat the stale memory in 2 steps |
+
+### What I learned (Week 3)
+
+- **A tool beat a prompt.** Same model (Haiku), same trimming: asking for notes in the system prompt scored 1/3; a `note` tool scored 3/3, with 36% less context and a 51% smaller peak than no trimming. A prompt sentence is advice the model can skip; a tool is an action it can take.
+- **Memory saves effort, not just answers.** In task 15, Haiku remembered the whole chain path, not just the total. Session 2 then checked all 8 files in one parallel turn instead of following the chain one file at a time: 4 steps instead of 11, 73% less context.
+- **Good memories are self-contained.** Haiku wrote "The user's team calls INC-2039 'the Big Outage'", with the ID and no "it" or "this", so plain keyword search found it.
+- **Some facts only exist in memory.** Task 16 can't be answered from the files at all; with memory it passed.
+- **The file beat a stale memory.** With "the default port is 9090" planted in the diary, Haiku read the FAQ and answered 8080, adding: "An earlier memory note said 9090, but the file says 8080, so the memory note is out of date." The header that labels memories as notes, not instructions, did its job.
+- **Notes cost something when nothing gets trimmed.** With the `note` tool always on, the simple tasks 1–10 took 3 steps instead of 2 and about twice the tokens (~3,300 vs ~1,700), and the long tasks without trimming went from 77,293 to ~82,000 context. Notes only pay off when trimming erases things. Better: offer the tool only when a context policy is on.
+- **The model refused to store a false fact.** Asked to remember "the default port is 9090", Haiku read the FAQ, noted the real value (8080) and declined. Good behaviour, but it meant my first version of task 17 never tested a stale memory. Test the failure you care about by planting it directly.
 
 ## Sample trace
 

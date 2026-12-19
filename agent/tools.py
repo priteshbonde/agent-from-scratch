@@ -89,6 +89,28 @@ def fetch_url(url: str) -> str:
     return truncate(resp.text)
 
 
+def note(text: str) -> str:
+    """Week 3 Step 1: a scratch note for THIS task. TODO.
+
+    Week 2 asked the model, in the system prompt, to write notes in its reply.
+    Sonnet did; Haiku mostly didn't, then forgot what trimming erased.
+
+    A note tool gives the habit a shape. The note lives in the tool_use INPUT
+    (the assistant's own message), which trimming never touches, and the tool's
+    reply is tiny, so trim_old_tool_results leaves it alone too.
+
+    Rules (tests/test_memory.py):
+      - Return exactly "Noted."
+      - Empty or whitespace-only text: raise ToolError.
+    Then add its schema to TOOLS below (name "note", one required string
+    property "text"). Write the description for a smart person who can't read
+    code: when to use it, and what NOT to use it for (remember is for later sessions).
+    """
+    if not text.strip():
+        raise ToolError("Note text cannot be empty or whitespace only.")
+    return "Noted."
+
+
 # --- schemas: what the model sees -------------------------------------------
 
 TOOLS: list[dict[str, Any]] = [
@@ -139,12 +161,30 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["url"],
         },
     },
+    {
+        "name": "note",
+        "description": (
+            "Write a short scratch note for THIS task. Old tool results get cleared to save space, "
+            "but notes are kept. After reading a file or getting a result, note the facts you will "
+            "need later: IDs, numbers, names, what to do next. Example: 'INC-2017: downtime 42, "
+            "next INC-2031'. Notes last only for this task; to keep a fact for future sessions, "
+            "use remember instead."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "The note text."}
+            },
+            "required": ["text"],
+        },
+    }
 ]
 
 REGISTRY: dict[str, Callable[..., str]] = {
     "read_file": read_file,
     "list_dir": list_dir,
     "fetch_url": fetch_url,
+    "note": note,
 }
 
 

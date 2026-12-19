@@ -6,6 +6,8 @@
     python -m evals.run_evals --tag long --context trim
     python -m evals.run_evals --tag long --context summarize
     python -m evals.run_evals --tag long --cache       # Step 4: prompt caching on
+    python -m evals.run_evals --tag memory             # Week 3: no memory (session 2 alone)
+    python -m evals.run_evals --tag memory --memory    # Week 3: session 1 (setup) then session 2
 
 Costs a few cents with Haiku. Grader is deliberately crude:
 pass = the expected string appears in the answer (case-insensitive).
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,6 +33,8 @@ from agent.context import ContextPolicy
 from agent.llm import AnthropicLLM
 from agent.log import RunLogger
 from agent.loop import run_agent
+from agent.memory import MemoryStore, build_memory_preamble, with_memory
+from agent.tools import TOOLS, run_tool
 
 HERE = Path(__file__).resolve().parent
 CACHE_WRITE_PRICE = 1.25   # x base input price, 5-minute cache
@@ -46,6 +51,8 @@ def main() -> int:
     ap.add_argument("--tag", help="run only tasks with this tag, e.g. long")
     ap.add_argument("--context", default="none", choices=["none", "trim", "summarize"])
     ap.add_argument("--cache", action="store_true", help="turn on prompt caching (Week 2 Step 4)")
+    ap.add_argument("--memory", action="store_true",
+                    help="Week 3: give each task a fresh memory store; tasks with a 'setup' run it first")
     args = ap.parse_args()
     load_dotenv()
 
@@ -56,12 +63,33 @@ def main() -> int:
         tasks = [t for t in tasks if args.tag in t.get("tags", [])]
 
     llm = AnthropicLLM(cache=args.cache)
+    mem_dir = Path(tempfile.mkdtemp(prefix="evals-memory-"))
     rows = []
     for t in tasks:
         logger = RunLogger(t["task"])
         try:
+            tools, runner, task_text = TOOLS, run_tool, t["task"]
+            if args.memory:
+                # A fresh diary per task, so tasks can't help each other.
+                store = MemoryStore(mem_dir / f"task-{t['id']}.jsonl")
+                tools, runner = with_memory(store, TOOLS, run_tool)
+                for fact in t.get("memories", []):
+                    # Planted straight into the diary, like an old entry that has gone stale.
+                    # (Asking the agent to save it doesn't work: it checks the file and refuses.)
+                    store.add(fact, source="user")
+                if t.get("memories"):
+                    print(f"        seeded #{t['id']}: {t['memories']}")
+                if t.get("setup"):
+                    # Session 1: not graded, only fills the diary.
+                    setup_log = RunLogger(t["setup"])
+                    s1 = run_agent(t["setup"], llm, tools=tools, run_tool=runner, logger=setup_log,
+                                   context=ContextPolicy(args.context, llm=llm, logger=setup_log))
+                    print(f"        setup #{t['id']}: steps={s1.steps} memories={len(store.all())} "
+                          f"saved={[m.text for m in store.all()]}")
+                # Session 2: a brand-new agent; only the diary carries over.
+                task_text = build_memory_preamble(t["task"], store)
             policy = ContextPolicy(args.context, llm=llm, logger=logger)
-            r = run_agent(t["task"], llm, logger=logger, context=policy)
+            r = run_agent(task_text, llm, tools=tools, run_tool=runner, logger=logger, context=policy)
             ok = grade(r.answer, t["expected"])
             context = r.input_tokens + r.cache_read_tokens + r.cache_write_tokens
             billed = round(r.input_tokens + CACHE_WRITE_PRICE * r.cache_write_tokens
@@ -84,7 +112,8 @@ def main() -> int:
 
     score = sum(r["pass"] for r in rows)
     done = [r for r in rows if r["steps"] is not None]
-    label = f"context={args.context} cache={'on' if args.cache else 'off'}"
+    label = (f"context={args.context} cache={'on' if args.cache else 'off'} "
+             f"memory={'on' if args.memory else 'off'}")
     print(f"\nScore: {score}/{len(rows)}  model={llm.model}  {label}")
     if done:
         n = len(done)
@@ -98,7 +127,7 @@ def main() -> int:
     out_dir.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     (out_dir / f"{stamp}.json").write_text(json.dumps(
-        {"model": llm.model, "context": args.context, "cache": args.cache,
+        {"model": llm.model, "context": args.context, "cache": args.cache, "memory": args.memory,
          "score": score, "total": len(rows), "rows": rows}, indent=2))
     return 0
 
