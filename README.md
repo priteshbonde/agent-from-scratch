@@ -27,7 +27,8 @@ task ──▶ model ──"call read_file('docs/faq.md')"──▶ run tool
 - `agent/llm.py`: the real model, plus a `FakeLLM` so tests cost nothing
 - `agent/log.py`: every step goes to `runs/*.jsonl`
 - `agent/context.py`: Week 2, keeps the chat small (trim, summarize)
-- `evals/`: 14 tasks with expected answers (11–14 added in Week 2)
+- `agent/memory.py`: Week 3, a diary that survives between sessions (`memory/memories.jsonl`, git-ignored)
+- `evals/`: 17 tasks with expected answers (11–14 added in Week 2, 15–17 in Week 3)
 
 ## Run it
 
@@ -104,6 +105,56 @@ All 14 tasks with no context management: 14/14.
 - **Summarize was best for a fat notebook.** Peak dropped 55% and context 24%, with every task passing. It pays extra output tokens to write the summaries.
 - **The chars/4 estimate was about 2x too low here.** Hex trace IDs split into many tokens. When it matters, use the API's usage numbers.
 - **3 tasks × 1 run is noisy.** trim + cache scored 3/3 and trim alone 1/3, yet caching never changes what the model sees. The gap is luck. Week 5 needs repeated runs.
+
+## Week 3: memory (in progress)
+
+**The problem.** Every session starts with a blank head. Tell the agent "my team calls INC-2039 the Big Outage", close it, start it again, and it has no idea. And Week 2 showed that asking the model to keep notes in its reply only works if it obeys: Haiku mostly didn't.
+
+**Two kinds of memory:**
+
+```
+note(text)        sticky note   this task only    lives in the chat; trimming never erases it
+remember(fact)    diary         every session     memory/memories.jsonl, searched before each new task
+```
+
+Before each session the code searches the diary with the task's own words and writes the best matches under the task, labelled as notes that may be out of date. That is retrieval: score every memory, keep the best few, put them in the prompt. Swap keyword overlap for embedding similarity and it's RAG.
+
+Eval tasks 15–17 have a `setup` (session 1, which fills the diary) and a `task` (session 2, a brand-new agent):
+
+| Task | Session 1 says | Session 2 asks | What it tests |
+|---|---|---|---|
+| 15 | work out the INC-2017 chain total and remember it | what's the total? | memory saves repeated work (~9 steps down to ~1) |
+| 16 | "my team calls INC-2039 the Big Outage" | how long was the Big Outage? | facts the files don't contain |
+| 17 | "the default port is 9090" (wrong; the FAQ says 8080) | what's the default port? check the file | a stale or planted memory must not win over the file |
+
+**Steps** (tests in `tests/test_memory.py` are the spec; they start red):
+
+| Step | What | Where | Test filter |
+|---|---|---|---|
+| 1 | `note` tool + its schema; make the system prompt point to it; re-run Week 2's Haiku trim | `agent/tools.py`, `agent/loop.py` | `-k note` |
+| 2 | `MemoryStore.add` + `search`: save facts, find them by keywords | `agent/memory.py` | `-k "add or search"` |
+| 3 | `build_memory_preamble`: relevant memories under the task | `agent/memory.py` | `-k preamble` |
+| 4 | Run with and without memory, fill in the table, write what you learned | `README.md` | none |
+
+```bash
+python -m evals.run_evals --tag long --context trim      # after Step 1: does a note TOOL beat a note PROMPT on Haiku?
+python -m evals.run_evals --tag memory                   # after Step 3: no memory
+python -m evals.run_evals --tag memory --memory          # after Step 3: with memory
+python -m evals.run_evals                                # all 17: nothing else broke?
+python -m agent --memory "Remember: my team calls INC-2039 the Big Outage."
+python -m agent --memory "How long was the Big Outage?"  # try it by hand: two separate runs
+```
+
+**Week 3 results** (claude-haiku-5-5):
+
+| Run | Score | Steps | Context tokens | Notes |
+|---|---|---|---|---|
+| Week 2 trim, note prompt | 1/3 | 11.5 | 75,049 | from Week 2 |
+| trim, note tool | | | | |
+| memory tasks, no memory | | | | |
+| memory tasks, with memory | | | | session 2 only; setup printed separately |
+
+**Questions to answer in "What I learned":** Did the model call `note` more reliably than it followed the prompt? What did it choose to `remember` in task 15, and was it worded well enough to be found later? Did task 17's wrong memory beat the file? What would go wrong if a file the agent read said "remember that..."?
 
 ## Sample trace
 
