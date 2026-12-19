@@ -73,6 +73,12 @@ def main() -> int:
                 # A fresh diary per task, so tasks can't help each other.
                 store = MemoryStore(mem_dir / f"task-{t['id']}.jsonl")
                 tools, runner = with_memory(store, TOOLS, run_tool)
+                for fact in t.get("memories", []):
+                    # Planted straight into the diary, like an old entry that has gone stale.
+                    # (Asking the agent to save it doesn't work: it checks the file and refuses.)
+                    store.add(fact, source="user")
+                if t.get("memories"):
+                    print(f"        seeded #{t['id']}: {t['memories']}")
                 if t.get("setup"):
                     # Session 1: not graded, only fills the diary.
                     setup_log = RunLogger(t["setup"])

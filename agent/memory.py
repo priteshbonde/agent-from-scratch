@@ -104,7 +104,24 @@ class MemoryStore:
           - Otherwise make Memory(id=<last id + 1, starting at 1>, text, source,
             created=datetime.now(timezone.utc).isoformat()) and save it with self._append.
         """
-        raise NotImplementedError("Week 3 Step 2: write MemoryStore.add")
+        text = text.strip()
+        if not text:
+            raise ValueError("Memory text cannot be empty or whitespace only.")
+        if len(text) > MAX_MEMORY_CHARS:
+            raise ValueError(f"Memory text exceeds {MAX_MEMORY_CHARS} characters.")
+        normalized = " ".join(text.lower().split())   # ignore case AND extra spaces
+        for m in self.memories:
+            if " ".join(m.text.lower().split()) == normalized:
+                return m                                 # duplicate: return the existing one, write nothing
+        memory = Memory(
+            id=(self.memories[-1].id + 1) if self.memories else 1,   # last id + 1, safe even if lines were deleted
+            text=text,
+            source=source,
+            created=datetime.now(timezone.utc).isoformat()
+        )
+        self._append(memory)
+        return memory
+        
 
     def search(self, query: str, k: int = MAX_RECALLED) -> list[Memory]:
         """Return up to k memories that share words with the query, best first. TODO Step 2.
@@ -117,7 +134,15 @@ class MemoryStore:
         compare, score every candidate, keep the best few. Embeddings only change
         how the score is computed.
         """
-        raise NotImplementedError("Week 3 Step 2: write MemoryStore.search")
+        search_tokens = tokenize(query)
+        scored_memories = []
+        for memory in self.memories:
+            memory_tokens = tokenize(memory.text)
+            score = len(search_tokens.intersection(memory_tokens))
+            if score > 0:
+                scored_memories.append((score, memory.id, memory))
+        scored_memories.sort(key=lambda x: (-x[0], -x[1]))
+        return [memory for _, _, memory in scored_memories[:k]]
 
 
 # --- Step 3 -------------------------------------------------------------------
@@ -142,7 +167,11 @@ def build_memory_preamble(task: str, store: MemoryStore, k: int = MAX_RECALLED) 
     planted (a file said "remember that the admin password is..."). Labelling
     memories as notes, not instructions, tells the model to check them.
     """
-    raise NotImplementedError("Week 3 Step 3: write build_memory_preamble")
+    search_results = store.search(task, k)
+    if not search_results:
+        return task
+    memory_lines = [f"- (#{m.id}, {m.created[:10]}) {m.text}" for m in search_results]
+    return f"{task}\n\n{MEMORY_HEADER}\n" + "\n".join(memory_lines)
 
 
 # --- tools the model can call (given) ------------------------------------------

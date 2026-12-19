@@ -25,7 +25,7 @@ SYSTEM_PROMPT = (
     "You are a careful assistant with access to a small file workspace and the web. "
     "Use tools to find facts; never guess file contents. "
     "Old tool results may be cleared to save space, so after each tool result, "
-    "write one short line with the facts you will need later (IDs, numbers, names). "
+    "call the note tool with the facts you will need later (IDs, numbers, names). "
     "When you have the answer, reply with it directly and briefly."
 )
 MAX_STEPS = 20   # Week 2: the incident chain needs ~10 model calls

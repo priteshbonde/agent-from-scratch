@@ -106,7 +106,9 @@ def note(text: str) -> str:
     property "text"). Write the description for a smart person who can't read
     code: when to use it, and what NOT to use it for (remember is for later sessions).
     """
-    raise NotImplementedError("Week 3 Step 1: write note")
+    if not text.strip():
+        raise ToolError("Note text cannot be empty or whitespace only.")
+    return "Noted."
 
 
 # --- schemas: what the model sees -------------------------------------------
@@ -159,7 +161,23 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["url"],
         },
     },
-    # TODO Week 3 Step 1: the "note" schema goes here.
+    {
+        "name": "note",
+        "description": (
+            "Write a short scratch note for THIS task. Old tool results get cleared to save space, "
+            "but notes are kept. After reading a file or getting a result, note the facts you will "
+            "need later: IDs, numbers, names, what to do next. Example: 'INC-2017: downtime 42, "
+            "next INC-2031'. Notes last only for this task; to keep a fact for future sessions, "
+            "use remember instead."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "The note text."}
+            },
+            "required": ["text"],
+        },
+    }
 ]
 
 REGISTRY: dict[str, Callable[..., str]] = {
