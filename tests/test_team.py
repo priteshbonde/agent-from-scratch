@@ -17,11 +17,13 @@ from agent.llm import FakeLLM, say, use
 from agent.loop import run_agent, run_tool_calls
 from agent.team import (
     DELEGATE_TOOL,
+    TALLY_TOOL,
     ORCHESTRATOR_PROMPT,
     WORKER_ANSWER_CHARS,
     WORKER_MAX_STEPS,
     WORKER_PROMPT,
     Team,
+    tally_lines,
 )
 from agent.tools import TOOLS, ToolError
 
@@ -215,3 +217,52 @@ def test_together_three_workers_at_once():
     replies = boss.calls[1][-1]["content"]
     assert [r["content"] for r in replies] == ["done: files 1-10", "done: files 11-20", "done: files 21-30"]
     assert t.input_tokens == 3000                               # the workers' cost, kept
+
+
+# --- the tally tool: the orchestrator's calculator ------------------------------------------
+
+NOTES = [
+    "INC-3001 | gateway | SEV1 | 120 | Jonas Berg\nINC-3002 | billing-api | SEV2 | 30 | Mei Tanaka",
+    "**INC-3003** | gateway | SEV1 | 2,000 | Jonas Berg\nsome chatter the worker added",
+]
+
+
+def test_tally_counts_per_group():
+    out = tally_lines(NOTES, group_by=5)
+    assert "unique IDs: 3" in out
+    assert "Jonas Berg: 2" in out and "Mei Tanaka: 1" in out
+    assert out.index("Jonas Berg") < out.index("Mei Tanaka")          # biggest first
+
+
+def test_tally_sums_a_column_and_reads_thousands_commas():
+    out = tally_lines(NOTES, group_by=2, sum_col=4)
+    assert "gateway: 2120" in out and "billing-api: 30" in out
+
+
+def test_tally_counts_each_id_once():
+    out = tally_lines(NOTES + ["INC-3001 | gateway | SEV1 | 120 | Jonas Berg"], group_by=3)
+    assert "unique IDs: 3" in out and "SEV1: 2" in out
+
+
+def test_tally_skips_a_bad_number_instead_of_guessing():
+    out = tally_lines(["INC-1 | a | 10", "INC-2 | a | unknown"], group_by=2, sum_col=3)
+    assert "a: 10" in out and "not a number): 1" in out
+
+
+def test_tally_errors_on_bad_columns_or_no_rows():
+    with pytest.raises(ToolError):
+        tally_lines(NOTES, group_by=0)
+    with pytest.raises(ToolError):
+        tally_lines(["no pipes here"], group_by=2)
+
+
+def test_tally_tool_reads_what_the_workers_sent():
+    t = team(EchoWorker(answer="INC-1 | gateway | 5\nINC-2 | gateway | 7"))
+    tools, run = t.tools_and_runner()
+    assert TALLY_TOOL in tools and tools[-1] is DELEGATE_TOOL
+    run("delegate", {"task": "read files 1-2"})
+    assert "gateway: 12" in run("tally", {"group_by": 2, "sum": 3})
+
+
+def test_orchestrator_prompt_says_use_tally():
+    assert "tally" in ORCHESTRATOR_PROMPT

@@ -18,3 +18,6 @@
 {"id": 18, "task": "Across all 40 incident reports in the incidents folder, which service had the most total downtime? Give the service name and its total minutes.", "expected": ["search-indexer", "632"], "min_tools": 40, "tags": ["team"]}
 {"id": 19, "task": "How many of the 40 incident reports in the incidents folder have severity SEV1?", "expected": "18", "min_tools": 40, "tags": ["team"]}
 {"id": 20, "task": "Across all 40 incident reports in the incidents folder, which person resolved the most incidents?", "expected": "Lena Vogel", "min_tools": 40, "tags": ["team"]}
+{"id": 21, "task": "Across all 200 incident reports in the incidents-big folder, which service had the most total downtime? Give the service name and its total minutes.", "expected": ["gateway", "2465"], "min_tools": 200, "tags": ["big"]}
+{"id": 22, "task": "How many of the 200 incident reports in the incidents-big folder have severity SEV1?", "expected": "63", "min_tools": 200, "tags": ["big"]}
+{"id": 23, "task": "Across all 200 incident reports in the incidents-big folder, which person resolved the most incidents?", "expected": "Jonas Berg", "min_tools": 200, "tags": ["big"]}

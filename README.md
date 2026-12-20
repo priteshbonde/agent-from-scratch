@@ -7,7 +7,7 @@ An AI agent built by hand in plain Python, with no agent framework. It gains one
 | 1 | Tool execution: an agent loop that calls tools | ✅ done |
 | 2 | Context management: long chats that stay fast | ✅ done |
 | 3 | Memory: remembers across sessions | ✅ done |
-| 4 | Multi-agent: orchestrator + workers, benchmarked against a single agent | 🚧 in progress |
+| 4 | Multi-agent: orchestrator + workers, benchmarked against a single agent | ✅ done |
 | 5 | Evals: a hand-labelled benchmark with graders | ⏳ |
 | 6 | Sandboxed code execution | ⏳ |
 | 7 | Durable execution: survives a crash | ⏳ |
@@ -29,7 +29,7 @@ task ──▶ model ──"call read_file('docs/faq.md')"──▶ run tool
 - `agent/context.py`: Week 2, keeps the chat small (trim, summarize)
 - `agent/memory.py`: Week 3, a diary that survives between sessions (`memory/memories.jsonl`, git-ignored)
 - `agent/team.py`: Week 4, an orchestrator that delegates to worker agents
-- `evals/`: 20 tasks with expected answers (11–14 added in Week 2, 15–17 in Week 3, 18–20 in Week 4)
+- `evals/`: 23 tasks with expected answers (11–14 added in Week 2, 15–17 in Week 3, 18–23 in Week 4)
 
 ## Run it
 
@@ -49,6 +49,7 @@ python -m evals.run_evals     # real model, costs a few cents
 | 1 | 10/10 | 2.4 | 2,263 | claude-haiku-5-5; 17 tool calls, 0 tool errors |
 | 2 | 14/14 | 3.9 | 18,433 | claude-haiku-5-5; caching cut the long tasks' bill 66% (see Week 2) |
 | 3 | 16/17 | 4.8 | 22,503 | claude-haiku-5-5; no `--memory`, so #16 can't be answered. With memory: 3/3 (see Week 3) |
+| 4 | team 3/3 + 3/3 | 4.0 / 4.7 | 98,958 / 443,399 | claude-haiku-5-5, `--team`; 40 files / 200 files. On 200 files the team is ~20x cheaper and 4x faster than one agent (see Week 4) |
 
 ## Week 2: context management
 
@@ -166,7 +167,7 @@ python -m agent --memory "How long was the Big Outage?"  # try it by hand: two s
 - **Notes cost something when nothing gets trimmed.** With the `note` tool always on, the simple tasks 1–10 took 3 steps instead of 2 and about twice the tokens (~3,300 vs ~1,700), and the long tasks without trimming went from 77,293 to ~82,000 context. Notes only pay off when trimming erases things. Better: offer the tool only when a context policy is on.
 - **The model refused to store a false fact.** Asked to remember "the default port is 9090", Haiku read the FAQ, noted the real value (8080) and declined. Good behaviour, but it meant my first version of task 17 never tested a stale memory. Test the failure you care about by planting it directly.
 
-## Week 4: multi-agent (in progress)
+## Week 4: multi-agent
 
 **The question.** Is a team of agents better than one agent? Better how: more accurate, faster, cheaper? Teams are fashionable; this week measures it.
 
@@ -204,17 +205,51 @@ python -m evals.run_evals --tag team                # single agent
 python -m evals.run_evals --tag team --team         # orchestrator + workers
 python -m evals.run_evals --tag long --team         # a chain: one step depends on the last. Does a team help?
 python -m evals.run_evals                           # all 20: nothing else broke? (Step 2 changes the loop)
+python scripts/make_big_incidents.py                # extra: 200 files in workspace/incidents-big/
+python -m evals.run_evals --tag big                 # extra: single agent, ~400k tokens of reports
+python -m evals.run_evals --tag big --team          # extra: the same with a team
 ```
 
-**Week 4 results** (claude-haiku-5-5):
+**Week 4 results, 40 files** (claude-haiku-5-5):
 
 | Run | Score | Steps | Context tokens | Time | Workers | Notes |
 |---|---|---|---|---|---|---|
-| team tasks, single agent | | | | | | |
-| team tasks, team | | | | | | workers' tokens included |
-| long tasks (chain), team | | | | | | single-agent baseline: 3/3, 9 steps, ~82k |
+| team tasks, single agent | 3/3 | 3.0 | 81,594 | 11.7s | 0 | peak 79,164 |
+| team tasks, team | 3/3 | 3.0 | 95,031 | 12.1s | 4 | workers' tokens included; peak 3,911 |
+| team tasks, team + `tally` | 3/3 | 4.0 | 98,958 | 8.9s | 4 | after the big experiment below |
+| long tasks (chain), team | 3/3 | 9.0 | 83,152 | 7.9s | 0 | it chose not to delegate. Single-agent baseline: 3/3, 9 steps, ~82k |
 
-**Questions to answer in "What I learned":** Did the team get more right, or just spend more? Where did the time go: was it faster because workers ran at once? How did the orchestrator split the 40 files, and did any worker skip a file or fail? Did the chain tasks get better or worse with a team, and why?
+The first team run scored 0/3 and 1/3, but not because of teams. Replies were capped at `max_tokens=1024`. Forty `read_file` calls, or four delegate tasks that each listed 10 files, didn't fit. The reply was cut off, and the loop treated the half-written reply as the final answer (`''`). Fix: `max_tokens=4096`, plus an `OutputCutOff` error whenever `stop_reason == "max_tokens"`.
+
+### Extra: the big experiment (200 files)
+
+At 40 files the team was no better, only 16% more expensive. So where does a team start to pay off? `scripts/make_big_incidents.py` writes 200 reports (INC-3001 to INC-3200, about 400k tokens) and prints the answer key. `tests/test_big_incidents.py` checks that key against the files. Tasks 21–23 ask the same three questions over all 200.
+
+| Run | Score | Steps | Context tokens | Est. cost/task* | Time | Biggest call | Workers |
+|---|---|---|---|---|---|---|---|
+| single agent | 2/3 | 13.0 | 2,179,844 | ~$1.05 | 73.6s | 392,529 | 0 |
+| team | 2/3 | 3.3 | 429,521 | ~$0.05 | 23.1s | 9,898 | 10 |
+| team + `tally` | **3/3** | 4.7 | 443,399 | ~$0.05 | **17.4s** | 10,245 | 10.3 |
+
+\*Haiku 5.5 charges $0.10 per million input tokens for calls up to 100k, and $0.50 above that. Almost every single-agent call was above 100k, and no team call was. `billed` in the eval counts tokens, not dollars, so it hides this. These costs are estimates from the token counts.
+
+What the logs showed:
+- **The single agent's failure (#21) was a crash, not a wrong answer.** It read 20 files per turn. After each batch it rewrote *all* its notes so far into one `note` call, so that reply grew (1.2k, 1.6k, 2.5k, 3.3k output tokens) until it passed 4,096 on step 8. `OutputCutOff` caught it.
+- **The team's #21 was actually right.** It answered "2,465 minutes". The grader looked for "2465". Fix: `grade()` drops thousands commas, with tests in `tests/test_grade.py`.
+- **The team's #23 was a counting failure.** All 10 workers were perfect: 200/200 lines matched the files. The orchestrator then counted 200 lines in its head, lost the real winner (Jonas Berg, 34) and answered Mei Tanaka (31). It also claimed it had checked the counts, which it never did. It had also ignored the prompt line asking workers for subtotals.
+- **The fix was a tool, not a better prompt.** `tally` (orchestrator only) reads every worker answer itself and counts or sums one column in Python. The model only names the columns, so it never re-types 200 lines. It counts each ID once and reports how many unique IDs it saw, so a missing file shows up as "199". Fed the exact notes from the failed run, it gave Jonas Berg 34. Re-run: 3/3.
+
+### What I learned (Week 4)
+
+- **A team doesn't make the model smarter. It keeps every call small.** At 40 files (80k tokens), one agent read everything fine and the team only cost 16% more. At 200 files, the single agent's calls grew to 392k tokens and were re-read every step: about 2.2M tokens and ~$1.05 per task. The team's biggest call was about 10k tokens: ~$0.05 per task, about 20x cheaper, and 4x faster.
+- **Faster only when there's real waiting to share.** At 40 files, the team was no faster (12.1s vs 11.7s). The single agent already read all 40 files in one turn, and the team adds steps one after another (plan, workers, combine). At 200 files, the single agent needed 13 steps, so 10 workers at once won clearly.
+- **How it split the work:** 4 x 10 files, all in one turn, for 40 files. For 200 files it used 10 ranges of 20 ("INC-3001.md to INC-3020.md") instead of listing 200 paths. No worker skipped a file. On #21, one extra worker ran (11 instead of 10), probably to redo a chunk after a coverage check. I didn't check that log.
+- **Chains can't be split, and it knew.** On the follow-up chain (each file names the next), the orchestrator didn't delegate at all: 3/3, same cost as one agent. The prompt's "only delegate when the job has many independent parts" did its job.
+- **Workers read well. The boss can't count.** Reading and pulling out facts is a language job: 200/200. Adding up 200 lines is a math job, and the model failed it while claiming it had checked. Give models tools for math (Week 6: code execution).
+- **A tool beat a prompt, again.** "Ask workers for subtotals" was ignored. A `tally` tool fixed it. Same lesson as Week 3's `note` tool.
+- **Always check why the model stopped.** "No tool call" can mean "done" or "out of room". `max_tokens` cut-offs caused both the 0/3 first run and the single agent's crash.
+- **Test the grader too.** One comma made a correct answer look wrong. A grader bug looks exactly like an agent bug (Week 5).
+- **The bill to watch is the whole team's.** Workers' tokens are counted with the orchestrator's. And a per-token count isn't the bill: price tiers by call size changed the winner here.
 
 ## Sample trace
 

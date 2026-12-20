@@ -10,6 +10,8 @@
     python -m evals.run_evals --tag memory --memory    # Week 3: session 1 (setup) then session 2
     python -m evals.run_evals --tag team               # Week 4: one agent reads all 40 files
     python -m evals.run_evals --tag team --team        # Week 4: an orchestrator + workers
+    python -m evals.run_evals --tag big                # Week 4: one agent, 200 files (~400k tokens)
+    python -m evals.run_evals --tag big --team         # Week 4: the same with a team
 
 Costs a few cents with Haiku. Grader is deliberately crude:
 pass = the expected string appears in the answer (case-insensitive).
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -46,8 +49,13 @@ CACHE_READ_PRICE = 0.10    # x base input price (Haiku 5.5)
 
 
 def grade(answer: str, expected) -> bool:
-    """expected is a string, or a list of strings that must ALL appear."""
+    """expected is a string, or a list of strings that must ALL appear.
+
+    Thousands separators are dropped first: "2,465 minutes" is the same answer
+    as "2465". (Week 4 big run: the team answered "2,465" and was marked wrong.)
+    """
     wanted = expected if isinstance(expected, list) else [expected]
+    answer = re.sub(r"(?<=\d),(?=\d{3}\b)", "", answer)
     return all(w.lower() in answer.lower() for w in wanted)
 
 
