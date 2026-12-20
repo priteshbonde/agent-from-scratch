@@ -6,7 +6,8 @@ Run:  pytest -q tests/test_loop.py
 import pytest
 
 from agent.llm import FakeLLM, say, use
-from agent.loop import TooManySteps, run_agent
+from agent.llm import LLMResponse
+from agent.loop import OutputCutOff, TooManySteps, run_agent
 
 
 def stub_tools(name, args):
@@ -91,3 +92,12 @@ def test_counts_tokens_across_steps():
     ])
     assert result.input_tokens == 250
     assert result.output_tokens == 30
+
+
+def test_a_cut_off_reply_is_an_error_not_an_answer():
+    # Week 4: the reply hit max_tokens halfway through writing tool calls.
+    cut = LLMResponse([{"type": "text", "text": "I'll split the files across four workers"}], "max_tokens", 1400, 1024)
+    with pytest.raises(OutputCutOff):
+        run(
+            [use(("read_file", {"path": "a.md"}, "id1")), cut]
+        )

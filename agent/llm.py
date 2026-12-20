@@ -95,7 +95,9 @@ def add_cache_breakpoints(system: str, messages: list[dict]) -> tuple[list[dict]
 
 
 class AnthropicLLM:
-    def __init__(self, model: str | None = None, max_tokens: int = 1024, cache: bool = False):
+    def __init__(self, model: str | None = None, max_tokens: int = 4096, cache: bool = False):
+        # Week 4: 1024 was too small. 40 read_file calls, or 4 delegate tasks that each list
+        # 10 files, don't fit in one reply, and the reply got cut off mid-way.
         import anthropic  # imported here so tests never need it
 
         self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from env
